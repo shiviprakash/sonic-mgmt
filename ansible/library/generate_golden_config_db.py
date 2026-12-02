@@ -365,6 +365,10 @@ class GenerateGoldenConfigDBModule(object):
     def is_bmc_device(self):
         return device_info.get_localhost_info('type') == 'NetworkBmc'
 
+    def has_frr_bmp_service(self):
+        _, out, _ = self.module.run_command("systemctl list-unit-files frr_bmp.service --no-legend")
+        return any(line.split()[0] == "frr_bmp.service" for line in out.splitlines() if line.strip())
+
     def has_otel_image(self):
         rc, out, _ = self.module.run_command("docker images --format '{{.Repository}}'")
         if rc != 0:
@@ -1557,11 +1561,18 @@ class GenerateGoldenConfigDBModule(object):
         if (self.check_version_for_bmp() is True
                 and device_info.is_supervisor() is False
                 and not self.is_bmc_device()):
+            # Some images ship bmp but not frr_bmp.service; enabling frr_bmp there makes featured
+            # log ERR "Feature 'frr_bmp.service' failed to be enabled and started" on every reload/reboot.
+            enable_frr_bmp = self.has_frr_bmp_service()
             if multi_asic.is_multi_asic():
-                config = self.overwrite_feature_golden_config_db_multiasic(config, "frr_bmp", "disabled", "enabled")
+                if enable_frr_bmp:
+                    config = self.overwrite_feature_golden_config_db_multiasic(
+                        config, "frr_bmp", "disabled", "enabled")
                 config = self.overwrite_feature_golden_config_db_multiasic(config, "bmp")
             else:
-                config = self.overwrite_feature_golden_config_db_singleasic(config, "frr_bmp", "disabled", "enabled")
+                if enable_frr_bmp:
+                    config = self.overwrite_feature_golden_config_db_singleasic(
+                        config, "frr_bmp", "disabled", "enabled")
                 config = self.overwrite_feature_golden_config_db_singleasic(config, "bmp")
 
         # Enable otel feature when docker-sonic-otel image exists
